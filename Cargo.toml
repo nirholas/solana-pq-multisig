@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["crates/pq-verify"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/nirholas/solana-pq-multisig"
+
+[profile.release]
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
