@@ -5,7 +5,7 @@
 //! - [`falcon512`]: Falcon-512 (round 3 / PQClean encoding)
 //! - [`mldsa44`]: ML-DSA-44 (FIPS 204)
 //! - [`keccak`]: SHAKE128 / SHAKE256 (FIPS 202)
-#![no_std]
+#![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
 extern crate alloc;

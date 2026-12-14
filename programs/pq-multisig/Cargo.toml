@@ -1,0 +1,19 @@
+[package]
+name = "pq-multisig"
+description = "Solana multisig with Ed25519, Falcon-512 and ML-DSA-44 members, verified on-chain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+pq-verify = { path = "../../crates/pq-verify" }
+
+[target.'cfg(target_os = "solana")'.dependencies]
+pinocchio = { version = "0.12", features = ["cpi"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

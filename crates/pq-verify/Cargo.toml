@@ -8,6 +8,6 @@ repository.workspace = true
 
 [dev-dependencies]
 sha3 = "0.10"
-fips204 = { version = "0.4", default-features = false, features = ["ml-dsa-44", "default-rng"] }
-fn-dsa = "0.3"
+fips204 = { version = "0.5", default-features = false, features = ["ml-dsa-44", "default-rng"] }
+fn-dsa = "0.3"  # 0.3 still has HASH_ID_ORIGINAL_FALCON (round-3 Falcon); 0.4 dropped it
 rand_core = { version = "0.6", features = ["getrandom"] }

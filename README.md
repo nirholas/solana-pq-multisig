@@ -1,36 +1,128 @@
 # solana-pq-multisig
 
 A Solana multisig where each member signs with **Ed25519**, **Falcon-512** or
-**ML-DSA-44**, with the post-quantum signatures verified on-chain. The target
-demo is a 2-of-3 vault (Falcon-512 + ML-DSA-44 + Ed25519) that moves SOL once
-both post-quantum members approve.
+**ML-DSA-44**, and the post-quantum signatures are verified **on-chain**, by
+the program itself, with no precompile and no off-chain oracle.
 
-## Status: work in progress
+The demo builds the setup that made the rounds on 2026-12-14: a 2-of-3 vault
+whose members are a Falcon-512 key, an ML-DSA-44 key and a plain Ed25519
+wallet. The two post-quantum members approve a transfer and the vault pays
+out, while the Ed25519 member sleeps through it.
 
-| Part | State |
+```
+member 0  Falcon-512   897-byte key   666-byte signature    ✓
+member 1  ML-DSA-44   1312-byte key  2420-byte signature    ✓
+member 2  Ed25519       32-byte key    64-byte signature    zzz
+          2 of 3 → execute
+```
+
+> **Status: unverified.** Every part is written, and every library call was
+> checked against the source of `pinocchio` 0.12, `fips204` 0.5 and `fn-dsa`
+> 0.3. But nothing has been compiled, tested or run yet. Expect compile
+> fixes. The first job is `cargo test -p pq-verify`, which cross-checks
+> both verifiers against independent implementations. Unaudited; don't
+> put real funds behind it.
+
+## Layout
+
+| Path | What |
 |---|---|
-| `crates/pq-verify`: `no_std` SHAKE128/256, NTT, Falcon-512 and ML-DSA-44 verifiers | written, **not yet compiled or tested** |
-| `programs/pq-multisig`: on-chain program (pinocchio 0.12) | not started |
-| `cli`: key generation, signing, end-to-end demo | not started |
+| [`crates/pq-verify`](crates/pq-verify) | `no_std` SHAKE128/256, NTT, Falcon-512 and ML-DSA-44 verifiers sized for sBPF; tests against `fips204` and `fn-dsa` |
+| [`programs/pq-multisig`](programs/pq-multisig) | the on-chain program ([pinocchio](https://github.com/anza-xyz/pinocchio) 0.12); `state.rs` holds the layouts and is shared with clients |
+| [`cli`](cli) | `pqms`: key files, hand-rolled transactions and JSON-RPC (no `solana-sdk`), and the end-to-end `demo` |
 
-Nothing here has run yet. Treat it as a draft until tests against `fips204`
-and `fn-dsa` pass.
+## Run it
 
-## Design
+Needs the Solana CLI with platform-tools v1.58 or newer (Rust ≥ 1.89, for
+pinocchio 0.12).
 
-- **Falcon-512**: round-3 Falcon / PQClean encoding (897-byte keys,
-  signatures up to 752 bytes, padded 666-byte form accepted). Hash-to-point
-  is SHAKE256(nonce || message), the same as `fn-dsa` 0.3 with
-  `HASH_ID_ORIGINAL_FALCON`.
-- **ML-DSA-44**: FIPS 204, pure mode with a context string.
-- Key preparation is separate from verification, so a program can store
-  derived values once per key: Falcon's `NTT(h)`, and ML-DSA's `tr` and
-  `NTT(t1 * 2^d)`, plus optionally the expanded `A_hat`.
-- No large stack arrays (sBPF frames are 4 KB), and reduction is plain `%`
-  because sBPF has single-instruction 64-bit multiply and modulo.
-- Keys (2.2 KB) and signatures (up to 2.4 KB) exceed Solana's 1232-byte
-  transaction limit, so they are uploaded into accounts in chunks before
-  verification.
+```sh
+cargo test -p pq-verify                                   # verifier cross-checks
+cargo build-sbf --manifest-path programs/pq-multisig/Cargo.toml
+solana program deploy target/deploy/pq_multisig.so        # note the program id
+
+cargo run -p pqms --release -- demo --program-id <PROGRAM_ID> --url devnet
+# add --a-hat to store ML-DSA's expanded matrix (more rent, far fewer CU)
+```
+
+`demo` creates `keys/` (gitignored, files are mode 0600) holding the fee
+payer, the Ed25519 member and both post-quantum key pairs. On devnet or
+localhost it airdrops 1 SOL if the payer is short. On mainnet it refuses to
+run unless you pass `--yes-mainnet`. It prints explorer links for both
+post-quantum approvals and for the execution.
+
+## How it works
+
+Post-quantum keys and signatures are larger than a Solana transaction
+(1232 bytes), so they travel in pieces:
+
+1. **Register a key** (once per key). Create a `PqKey` account owned by the
+   program, `InitPqKey` with `sha256(pk)`, `WritePqKey` in chunks, then
+   `FinalizePqKey`. Finalize checks the hash and stores prepared data:
+   Falcon's `NTT(h)`, and ML-DSA's `tr` and `NTT(t1·2^d)`. With `--a-hat` it
+   also stores ML-DSA's matrix `Â`, expanded on-chain over four more steps.
+   After finalizing, the key is frozen.
+2. **Create the multisig**, a PDA `["multisig", create_key]` with up to 10
+   members and a threshold. A PQ member is identified by its `PqKey`
+   account. The vault is the PDA `["vault", multisig]`, a System account
+   that signs the proposal's instructions.
+3. **Propose** a list of instructions. The program stores them with
+   `hash = sha256(domain ‖ program ‖ multisig ‖ index ‖ instructions)`. Only
+   the vault may be marked as a signer, and a proposal can't call back into
+   this program.
+4. **Approve.**
+   - PQ members sign `domain ‖ ":approve" ‖ proposal ‖ hash`. ML-DSA uses the
+     FIPS 204 context `solana-pq-multisig`.
+   - The signature is uploaded with `WriteSig` into a PDA buffer
+     `["sig", proposal, writer, member]`.
+   - `ApprovePq` verifies it, sets the member's bit and closes the buffer.
+   - An Ed25519 member just signs an `ApproveEd25519` transaction.
+5. **Execute** once the approvals reach the threshold. Anyone can call it.
+   The proposal is marked executed first, then each instruction runs by CPI
+   with the vault's seeds. `CloseProposal` returns the rent to the proposer.
+
+### The verifiers
+
+- **Falcon-512** is round-3 Falcon, the NIST submission and PQClean format:
+  hash-to-point is `SHAKE256(nonce ‖ msg)`, the public key is 897 bytes, and
+  both the compressed and the padded (666-byte) signature encodings are
+  accepted. Signing uses `fn-dsa` 0.3 with `HASH_ID_ORIGINAL_FALCON`; 0.4
+  dropped that mode.
+- **ML-DSA-44** is FIPS 204 `ML-DSA.Verify`, the pure variant with a context
+  string.
+- Both share one negacyclic NTT, in the FIPS 204 layout. sBPF has
+  single-instruction 64-bit multiply and modulo, so plain `%` reduction is
+  cheaper than Montgomery.
+- Working buffers live on the heap, not the stack, because sBPF stack frames
+  are 4 KB. Approve and finalize transactions request the full 256 KB heap
+  and 1.4M compute units.
+- Without a stored `Â`, ML-DSA re-derives it from `rho` on every
+  verification, about 80 Keccak permutations. Whether that fits in 1.4M CU
+  has not been measured yet; if it doesn't, use `--a-hat`.
+
+### Account sizes
+
+| Account | Bytes | Notes |
+|---|---|---|
+| Falcon-512 `PqKey` | 1,989 | key + `NTT(h)` |
+| ML-DSA-44 `PqKey` | 5,540 | key + `tr` + `NTT(t1·2^d)` |
+| ML-DSA-44 `PqKey` with `Â` | 17,828 | + 12,288 bytes of matrix |
+| Multisig | 378 | up to 10 members |
+| Proposal | 114 + instructions | rent refunded on close |
+| Signature buffer | 72 + signature | closed by `ApprovePq` |
+
+## Security notes
+
+- Unaudited demo code.
+- `PqKey` accounts are never closed: their rent stays locked, a one-time
+  cost per key.
+- Anyone can propose, paying the rent, and anyone can execute once the
+  threshold is met. Neither can move funds without the approvals.
+- An approval commits to the proposal address, which depends on the
+  program id, the multisig and the index, but not on the cluster. Don't
+  reuse a `create_key` across clusters with the same keys.
+- Verification is variable-time. That's fine here, because every input to
+  verification is public.
 
 ## License
 

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/pq-verify"]
+members = ["crates/pq-verify", "programs/pq-multisig", "cli"]
 
 [workspace.package]
 version = "0.1.0"
