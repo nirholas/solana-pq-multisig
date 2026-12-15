@@ -1,6 +1,6 @@
 //! pqms: end-to-end demo of the pq-multisig program.
 //!
-//!   pqms demo --program-id <ID> [--url <RPC>] [--keys <DIR>] [--a-hat] [--yes-mainnet]
+//!   pqms demo --program-id <ID> [--url <RPC>] [--keys <DIR>] [--no-a-hat] [--yes-mainnet]
 //!   pqms addresses [--keys <DIR>]
 //!
 //! `demo` registers a Falcon-512 and an ML-DSA-44 key, creates a 2-of-3
@@ -41,7 +41,9 @@ fn parse_args() -> Result<Args> {
         url: "https://api.devnet.solana.com".into(),
         program_id: None,
         keys: PathBuf::from("keys"),
-        a_hat: false,
+        // Store ML-DSA's expanded matrix by default: re-deriving it costs
+        // ~0.9M CU per verification, too close to the 1.4M limit.
+        a_hat: true,
         yes_mainnet: false,
     };
     while let Some(flag) = it.next() {
@@ -58,6 +60,7 @@ fn parse_args() -> Result<Args> {
             "--program-id" | "-p" => a.program_id = Some(Pubkey::from_str(&value()?)?),
             "--keys" | "-k" => a.keys = PathBuf::from(value()?),
             "--a-hat" => a.a_hat = true,
+            "--no-a-hat" => a.a_hat = false,
             "--yes-mainnet" => a.yes_mainnet = true,
             other => bail!("unknown flag {other}"),
         }
@@ -72,7 +75,7 @@ fn main() -> Result<()> {
         "addresses" => addresses(&a),
         _ => {
             println!(
-                "usage:\n  pqms demo --program-id <ID> [--url devnet|localhost|<RPC>] [--keys DIR] [--a-hat] [--yes-mainnet]\n  pqms addresses [--keys DIR]"
+                "usage:\n  pqms demo --program-id <ID> [--url devnet|localhost|<RPC>] [--keys DIR] [--no-a-hat] [--yes-mainnet]\n  pqms addresses [--keys DIR]"
             );
             Ok(())
         }

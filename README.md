@@ -42,7 +42,8 @@ cargo build-sbf --manifest-path programs/pq-multisig/Cargo.toml
 solana program deploy target/deploy/pq_multisig.so        # note the program id
 
 cargo run -p pqms --release -- demo --program-id <PROGRAM_ID> --url devnet
-# add --a-hat to store ML-DSA's expanded matrix (more rent, far fewer CU)
+# --no-a-hat: don't store ML-DSA's expanded matrix (less rent, ~0.9M more CU
+# per verification: by estimate too close to the 1.4M limit, unmeasured)
 ```
 
 `demo` creates `keys/` (gitignored, files are mode 0600) holding the fee
@@ -59,7 +60,7 @@ Post-quantum keys and signatures are larger than a Solana transaction
 1. **Register a key** (once per key). Create a `PqKey` account owned by the
    program, `InitPqKey` with `sha256(pk)`, `WritePqKey` in chunks, then
    `FinalizePqKey`. Finalize checks the hash and stores prepared data:
-   Falcon's `NTT(h)`, and ML-DSA's `tr` and `NTT(t1·2^d)`. With `--a-hat` it
+   Falcon's `NTT(h)`, and ML-DSA's `tr` and `NTT(t1·2^d)`. By default (`--no-a-hat` opts out) it
    also stores ML-DSA's matrix `Â`, expanded on-chain over four more steps.
    After finalizing, the key is frozen.
 2. **Create the multisig**, a PDA `["multisig", create_key]` with up to 10
@@ -97,8 +98,9 @@ Post-quantum keys and signatures are larger than a Solana transaction
   are 4 KB. Approve and finalize transactions request the full 256 KB heap
   and 1.4M compute units.
 - Without a stored `Â`, ML-DSA re-derives it from `rho` on every
-  verification, about 80 Keccak permutations. Whether that fits in 1.4M CU
-  has not been measured yet; if it doesn't, use `--a-hat`.
+  verification, about 80 Keccak permutations, or ~0.9M CU by estimate. That
+  puts a whole verification near the 1.4M limit, so the demo stores `Â` by
+  default. Measure with `--no-a-hat`.
 
 ### Account sizes
 
