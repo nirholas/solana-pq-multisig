@@ -1,11 +1,12 @@
 # solana-pq-multisig
 
-> A Solana multisig where members sign with Ed25519, Falcon-512 or ML-DSA-44, and the post-quantum signatures are verified on-chain by the program itself, with no precompile and no oracle. The demo builds a 2-of-3 vault (Falcon-512 + ML-DSA-44 + Ed25519) that pays out on the two post-quantum approvals. Apache-2.0. Unaudited, and not yet compiled or run.
+> A Solana multisig where members sign with Ed25519, Falcon-512 or ML-DSA-44, and the post-quantum signatures are verified on-chain by the program itself, with no precompile and no oracle. The demo builds a 2-of-3 vault (Falcon-512 + ML-DSA-44 + Ed25519) that pays out on the two post-quantum approvals. Apache-2.0. Unaudited. Tested end to end on a local validator; not yet run on devnet or mainnet.
 
 Key facts:
 - Program: pinocchio 0.12 (Rust, sBPF). PQ keys (897 / 1,312 bytes) and signatures (666 / 2,420 bytes) don't fit in a 1,232-byte transaction, so they're uploaded into accounts in chunks and then verified.
 - Falcon-512 follows round-3 Falcon (PQClean encoding). ML-DSA-44 follows FIPS 204, pure mode, context "solana-pq-multisig".
 - Keys are prepared on-chain once: Falcon NTT(h); ML-DSA tr, NTT(t1·2^d) and, by default, the expanded matrix A.
+- Measured: Falcon-512 approval 514,193 CU; ML-DSA-44 approval 857,818 CU (with stored A; without it, over the 1.4M limit).
 - Approvals sign "solana-pq-multisig/v1:approve" || proposal address || sha256(domain || program || multisig || index || instructions).
 
 ## Start here

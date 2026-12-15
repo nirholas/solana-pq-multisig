@@ -21,12 +21,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Agave CLI
+      - name: Install Agave CLI (solana-test-validator)
         run: |
           sh -c "$(curl -sSfL https://release.anza.xyz/v4.5.0/install)"
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
-      - run: cargo build-sbf --tools-version v1.58 --manifest-path programs/pq-multisig/Cargo.toml
+      - run: scripts/build-sbf.sh
       - uses: actions/upload-artifact@v4
         with:
           name: pq_multisig.so
           path: target/deploy/pq_multisig.so
+      - name: End-to-end demo on a local validator
+        run: scripts/localnet-demo.sh

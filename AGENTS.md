@@ -9,7 +9,8 @@ A Solana multisig whose members sign with Ed25519, Falcon-512 or ML-DSA-44. The 
 signatures are verified on-chain by the program (pinocchio 0.12), using the `no_std`
 verifiers in `crates/pq-verify`. `cli` (`pqms`) runs a 2-of-3 demo end to end.
 
-**Status: nothing has been compiled or run yet.** The first build will likely need small fixes.
+**Status:** builds, tests pass, and the full demo runs on a local validator (Agave 4.5.0,
+platform-tools v1.58). Not yet run on devnet or mainnet. Unaudited.
 
 ## Layout
 
@@ -31,7 +32,8 @@ verifiers in `crates/pq-verify`. `cli` (`pqms`) runs a 2-of-3 demo end to end.
 ```bash
 cargo test -p pq-verify                                          # verifier cross-checks (host)
 cargo build -p pqms --release                                    # CLI
-cargo build-sbf --manifest-path programs/pq-multisig/Cargo.toml  # program (platform-tools >= v1.58)
+scripts/build-sbf.sh                                             # program -> target/deploy/pq_multisig.so
+scripts/localnet-demo.sh                                         # full demo on a throwaway local validator
 solana program deploy target/deploy/pq_multisig.so
 cargo run -p pqms --release -- demo --program-id <ID> --url devnet
 ```
@@ -43,6 +45,10 @@ cargo run -p pqms --release -- demo --program-id <ID> --url devnet
   program, the CLI and the README table in the same commit.
 - Falcon signing must stay on `fn-dsa` 0.3 with `HASH_ID_ORIGINAL_FALCON`. 0.4 dropped
   round-3 Falcon, and the on-chain verifier implements round 3.
+- Agave 4.x archives don't ship `cargo build-sbf`; `scripts/build-sbf.sh` builds with
+  platform-tools' own cargo for `sbpf-solana-solana` (SBPF v0).
+- ML-DSA-44 approvals only fit in 1.4M CU with the stored `Â` (857,818 CU measured);
+  without it they fail. Re-measure with `scripts/localnet-demo.sh` after verifier changes.
 - Never commit `keys/`: it holds secret keys.
 - Don't run the demo against mainnet without the owner's explicit approval. The CLI refuses
   unless given `--yes-mainnet`.

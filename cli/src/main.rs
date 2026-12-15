@@ -41,8 +41,8 @@ fn parse_args() -> Result<Args> {
         url: "https://api.devnet.solana.com".into(),
         program_id: None,
         keys: PathBuf::from("keys"),
-        // Store ML-DSA's expanded matrix by default: re-deriving it costs
-        // ~0.9M CU per verification, too close to the 1.4M limit.
+        // Store ML-DSA's expanded matrix by default. Without it, measured on
+        // a local validator, an ML-DSA-44 verification exceeds 1.4M CU.
         a_hat: true,
         yes_mainnet: false,
     };
@@ -254,6 +254,10 @@ fn demo(a: &Args) -> Result<()> {
 
     step(0, "Keys");
     println!("    payer {}  ({})", payer.pubkey(), a.url);
+    if !a.a_hat {
+        println!("    warning: --no-a-hat. Without the stored matrix an ML-DSA-44 verification");
+        println!("    needs more than 1.4M CU, so step 7 is expected to fail.");
+    }
     println!("    member 0: Falcon-512, {}-byte public key", m.falcon.public.len());
     println!("    member 1: ML-DSA-44, {}-byte public key", m.mldsa.public.len());
     println!("    member 2: Ed25519 {}", m.ed25519.pubkey());
@@ -381,6 +385,19 @@ fn demo(a: &Args) -> Result<()> {
 
     step(6, "Approve with Falcon-512 (verified on-chain)");
     let sig = keys::falcon_sign(&m.falcon, &message)?;
+    // First a forged approval: the real signature with one byte flipped.
+    // The program must reject it; it rolls back, so the buffer is simply
+    // overwritten by the real signature below.
+    let mut forged = sig.clone();
+    let mid = forged.len() / 2;
+    forged[mid] ^= 0x01;
+    match approve_pq(&rpc, &program_id, payer, &multisig, &proposal, &falcon_key, 0, &forged) {
+        Ok(t) => bail!("the program accepted a forged Falcon-512 signature: {}", t.signature),
+        Err(e) if format!("{e:#}").contains("signature rejected") => {
+            println!("    forged signature (byte {mid} flipped) rejected on-chain, as it should be")
+        }
+        Err(e) => return Err(e.context("forged-signature check failed for an unexpected reason")),
+    }
     let falcon_tx = approve_pq(&rpc, &program_id, payer, &multisig, &proposal, &falcon_key, 0, &sig)?;
     println!("    {}-byte signature verified: {} CU, {}", sig.len(), falcon_tx.compute_units.unwrap_or(0), falcon_tx.signature);
 

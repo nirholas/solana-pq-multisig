@@ -16,12 +16,22 @@ member 2  Ed25519       32-byte key    64-byte signature    zzz
           2 of 3 → execute
 ```
 
-> **Status: unverified.** Every part is written, and every library call was
-> checked against the source of `pinocchio` 0.12, `fips204` 0.5 and `fn-dsa`
-> 0.3. But nothing has been compiled, tested or run yet. Expect compile
-> fixes. The first job is `cargo test -p pq-verify`, which cross-checks
-> both verifiers against independent implementations. Unaudited; don't
-> put real funds behind it.
+> **Status: runs end to end on a local validator** (Agave 4.5.0,
+> platform-tools v1.58, 2026-12-15). The verifier tests pass against
+> `fips204` and `fn-dsa`. The demo registers both keys, rejects a forged
+> Falcon-512 approval on-chain, accepts the real Falcon-512 and ML-DSA-44
+> approvals and executes. Not yet run on devnet or mainnet. Unaudited;
+> don't put real funds behind it.
+
+Measured on the local validator:
+
+| Step | Compute units (one run; varies a little with each signature) |
+|---|---|
+| Falcon-512 approval (666-byte signature) | 514,193 |
+| ML-DSA-44 approval (2,420-byte signature, stored `Â`) | 857,818 |
+| ML-DSA-44 approval without stored `Â` | over 1,400,000: fails |
+| Falcon-512 key finalize | 115,579 |
+| ML-DSA-44 key finalize, then 4 × `Â` row | 406,457, then ~518,400 each |
 
 ## Layout
 
@@ -33,24 +43,29 @@ member 2  Ed25519       32-byte key    64-byte signature    zzz
 
 ## Run it
 
-Needs the Solana CLI with platform-tools v1.58 or newer (Rust ≥ 1.89, for
-pinocchio 0.12).
+Needs Rust ≥ 1.89 (pinocchio 0.12) and, for the on-chain parts, the Agave
+CLI. `scripts/build-sbf.sh` fetches platform-tools v1.58 itself and builds
+with plain `cargo`, because Agave 4.x release archives no longer ship
+`cargo build-sbf`.
 
 ```sh
-cargo test -p pq-verify                                   # verifier cross-checks
-cargo build-sbf --manifest-path programs/pq-multisig/Cargo.toml
-solana program deploy target/deploy/pq_multisig.so        # note the program id
+cargo test -p pq-verify                     # verifier cross-checks
+scripts/build-sbf.sh                        # -> target/deploy/pq_multisig.so
+scripts/localnet-demo.sh                    # whole demo on a throwaway local validator
 
+# devnet:
+solana program deploy target/deploy/pq_multisig.so        # note the program id
 cargo run -p pqms --release -- demo --program-id <PROGRAM_ID> --url devnet
-# --no-a-hat: don't store ML-DSA's expanded matrix (less rent, ~0.9M more CU
-# per verification: by estimate too close to the 1.4M limit, unmeasured)
+# --no-a-hat: don't store ML-DSA's expanded matrix. Saves ~0.085 SOL rent,
+# but the ML-DSA approval then exceeds the 1.4M CU limit and fails.
 ```
 
 `demo` creates `keys/` (gitignored, files are mode 0600) holding the fee
 payer, the Ed25519 member and both post-quantum key pairs. On devnet or
 localhost it airdrops 1 SOL if the payer is short. On mainnet it refuses to
-run unless you pass `--yes-mainnet`. It prints explorer links for both
-post-quantum approvals and for the execution.
+run unless you pass `--yes-mainnet`. Before the real Falcon-512 approval it submits a copy
+with one byte flipped and stops unless the program rejects it. It prints
+explorer links for both post-quantum approvals and for the execution.
 
 ## How it works
 
@@ -98,9 +113,9 @@ Post-quantum keys and signatures are larger than a Solana transaction
   are 4 KB. Approve and finalize transactions request the full 256 KB heap
   and 1.4M compute units.
 - Without a stored `Â`, ML-DSA re-derives it from `rho` on every
-  verification, about 80 Keccak permutations, or ~0.9M CU by estimate. That
-  puts a whole verification near the 1.4M limit, so the demo stores `Â` by
-  default. Measure with `--no-a-hat`.
+  verification, about 80 Keccak permutations. Measured, that pushes a
+  verification past the 1.4M CU limit, so the demo stores `Â` by default
+  (12,288 more bytes, ~0.085 SOL more rent per key).
 
 ### Account sizes
 
